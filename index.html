@@ -1,0 +1,359 @@
+<!--
+ডকুমেন্ট: ডালচাল - Single-file HTML/CSS/JS
+ব্যবহার: এই ফাইল সরাসরি ব্রাউজারে খুলে লোকাল ডেভেলপমেন্টে পরীক্ষা করা যাবে.
+নির্দেশনা (সংক্ষেপে):
+ 1) Google Sheet তৈরি করুন, এবং তা SheetDB দিয়ে API বানান।
+    - একটি স্প্রেডশীটে তিনটি শিট রাখুন: users, products, orders
+    - users sheet কলাম: id, name, email, password
+    - products sheet কলাম: id, title, price, image
+    - orders sheet কলাম: id, user_email, items_json, total, created_at
+ 2) SheetDB দিয়ে প্রতিটি শিটের জন্য API URL নিন। নিচে JS অংশে SHEETDB_* ভ্যারিয়েবলগুলো পরিবর্তন করুন।
+ 3) এই ফাইল চালালে স্লাইডশো, প্রোডাক্ট গ্রিড, সাইনআপ/লগইন, কার্ট এবং চেকআউট ফিচার দেখাবে।
+
+নোট: নিরাপত্তার জন্য প্রোডাক্টিভ অ্যাপ্লিকেশনে পাসওয়ার্ড ও অ্যাকাউন্ট হ্যান্ডলিং সার্ভার সাইডে করা উচিত। এখানে demo উদ্দেশ্যেই সরল পদ্ধতি দেখানো হলো।
+--><!doctype html>
+
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ডালচাল - অনলাইন মুদিখানা</title>
+  <style>
+    /* সাধারণ রিসেট ও বেস স্টাইল */
+    :root{--accent:#2b9348;--muted:#666}
+    *{box-sizing:border-box}
+    body{font-family:system-ui,-apple-system,'Noto Sans Bengali',Arial;padding:0;margin:0;background:#f7f7f7;color:#222}
+    header{background:white;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{font-weight:700;color:var(--accent);font-size:20px}
+    nav{display:flex;gap:12px;align-items:center}
+    button, .btn{background:var(--accent);color:white;border:none;padding:8px 12px;border-radius:8px;cursor:pointer}
+    .btn.secondary{background:#fff;color:var(--accent);border:1px solid #d7d7d7}
+    .container{max-width:1100px;margin:18px auto;padding:0 16px}/* স্লাইডশো */
+.slideshow{position:relative;border-radius:12px;overflow:hidden;height:280px;background:#ddd}
+.slides{display:flex;transition:transform 400ms ease}
+.slide{min-width:100%;height:280px;background-size:cover;background-position:center}
+.slide-overlay{position:absolute;left:20px;bottom:20px;color:white;text-shadow:0 2px 6px rgba(0,0,0,.5)}
+.sl-nav{position:absolute;right:12px;top:12px;display:flex;gap:8px}
+
+/* পণ্য লিস্ট */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:18px}
+.card{background:white;padding:12px;border-radius:12px;box-shadow:0 6px 18px rgba(11,22,0,.03);display:flex;flex-direction:column}
+.card img{width:100%;height:140px;object-fit:cover;border-radius:8px}
+.card h4{margin:8px 0 4px;font-size:16px}
+.card .price{font-weight:700;color:var(--accent)}
+.card .actions{margin-top:auto;display:flex;gap:8px}
+
+/* সাইডবার কার্ট */
+.cart-panel{position:fixed;right:18px;bottom:18px;width:320px;max-height:70vh;background:white;border-radius:12px;box-shadow:0 20px 40px rgba(0,0,0,.12);overflow:auto;padding:12px}
+.cart-panel h3{margin:0 0 8px}
+.cart-item{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.cart-item img{width:56px;height:56px;object-fit:cover;border-radius:6px}
+
+/* ফর্ম */
+.modal{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;padding:16px}
+.modal.open{display:flex}
+.card-form{width:100%;max-width:420px;background:white;padding:18px;border-radius:12px}
+label{display:block;margin:8px 0 4px;font-size:13px;color:var(--muted)}
+input[type=text],input[type=password],input[type=email]{width:100%;padding:8px;border-radius:8px;border:1px solid #e2e2e2}
+
+footer{padding:24px;text-align:center;color:#555;margin-top:40px}
+
+@media (max-width:720px){.cart-panel{position:static;width:auto;margin:16px}}
+
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">ডালচাল</div>
+      <div style="color:var(--muted);font-size:13px">আপনার অনলাইন মুদিখানা</div>
+    </div>
+    <nav>
+      <div id="userGreet" style="font-size:14px;color:var(--muted)"></div>
+      <button id="btnOpenLogin" class="btn">লগইন / সাইনআপ</button>
+      <button id="btnToggleCart" class="btn secondary">কার্ট (<span id="cartCount">0</span>)</button>
+    </nav>
+  </header>  <main class="container">
+    <!-- স্লাইডশো -->
+    <section class="slideshow" aria-label="প্রোমো">
+      <div class="slides" id="slides"></div>
+      <div class="slide-overlay">
+        <h2 id="slideTitle">স্বাগতম — ডালচাল</h2>
+        <div style="font-size:14px">দ্রুত ডেলিভারি | তাজা পণ্য | সেরা দাম</div>
+      </div>
+      <div class="sl-nav">
+        <button id="prevSlide" class="btn secondary">পূর্ব</button>
+        <button id="nextSlide" class="btn">পরের</button>
+      </div>
+    </section><!-- প্রোডাক্ট গ্রিড -->
+<section>
+  <h3 style="margin-top:18px">পণ্যসমূহ</h3>
+  <div class="grid" id="productGrid"></div>
+</section>
+
+  </main>  <!-- কার্ট প্যানেল -->  <aside class="cart-panel" id="cartPanel" style="display:none">
+    <h3>আপনার কার্ট</h3>
+    <div id="cartItems"></div>
+    <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center">
+      <strong>মোট: ৳ <span id="cartTotal">0</span></strong>
+      <button id="btnCheckout" class="btn">চেকআউট</button>
+    </div>
+  </aside>  <!-- মডাল: লগইন/সাইনআপ -->  <div class="modal" id="authModal">
+    <div class="card-form">
+      <h3 id="authTitle">লগইন</h3>
+      <div id="authForms">
+        <div id="loginForm">
+          <label>আপনার ইমেইল</label>
+          <input id="loginEmail" type="email" placeholder="example@mail.com">
+          <label>পাসওয়ার্ড</label>
+          <input id="loginPassword" type="password" placeholder="পাসওয়ার্ড">
+          <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+            <button id="openSignup" class="btn secondary">সাইনআপ</button>
+            <button id="doLogin" class="btn">লগইন</button>
+          </div>
+        </div><div id="signupForm" style="display:none">
+      <label>পুরো নাম</label>
+      <input id="signupName" type="text" placeholder="আপনার নাম">
+      <label>ইমেইল</label>
+      <input id="signupEmail" type="email" placeholder="example@mail.com">
+      <label>পাসওয়ার্ড</label>
+      <input id="signupPassword" type="password" placeholder="পাসওয়ার্ড">
+      <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+        <button id="openLogin" class="btn secondary">লগইন</button>
+        <button id="doSignup" class="btn">সাইনআপ</button>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:10px;text-align:right"><button id="closeAuth" class="btn secondary">বন্ধ</button></div>
+</div>
+
+  </div>  <footer>
+    © 2025 ডালচাল • একটি ডেমো অনলাইন মুদিখানা
+  </footer>  <script>
+    /* === CONFIGURE THESE BEFORE DEPLOYMENT === */
+    // আপনি SheetDB থেকে যে URL পাবেন তা এখানে বসান
+    const SHEETDB_USERS = 'https://sheetdb.io/api/v1/YOUR_USERS_SHEET_ID'; // users sheet
+    const SHEETDB_PRODUCTS = 'https://sheetdb.io/api/v1/YOUR_PRODUCTS_SHEET_ID'; // products sheet
+    const SHEETDB_ORDERS = 'https://sheetdb.io/api/v1/YOUR_ORDERS_SHEET_ID'; // orders sheet
+
+    /* === স্লাইডশো কনফিগারেশন === */
+    const slidesData = [
+      {image:'https://picsum.photos/id/1018/1200/600', title:'তাজা শাক আর সবজি'},
+      {image:'https://picsum.photos/id/1025/1200/600', title:'দুধ-দই, ভোজ্য সামগ্রী'},
+      {image:'https://picsum.photos/id/1040/1200/600', title:'প্রতিদিনের দরকারি রসদ'}
+    ];
+
+    /* === অ্যাপ স্টেট === */
+    let products = []; // সার্ভার থেকে লোড করা হবে
+    let cart = JSON.parse(localStorage.getItem('dalchal_cart') || '[]');
+    let currentUser = JSON.parse(localStorage.getItem('dalchal_user') || 'null');
+
+    /* === ইউটিলিটি: সিম্পল ফেচ উইথ ERROR HANDLING === */
+    async function apiGet(url){
+      try{
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('Network response not ok');
+        return await res.json();
+      }catch(err){
+        console.warn('API GET error',err);
+        return null;
+      }
+    }
+
+    async function apiPost(url, payload){
+      try{
+        const res = await fetch(url, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        if(!res.ok) throw new Error('POST failed');
+        return await res.json();
+      }catch(err){
+        console.warn('API POST error',err);
+        return null;
+      }
+    }
+
+    /* === স্লাইডশো রেন্ডার ও কন্ট্রোল === */
+    const slidesEl = document.getElementById('slides');
+    let slideIndex = 0;
+    function renderSlides(){
+      slidesEl.innerHTML = '';
+      slidesData.forEach(s=>{
+        const d = document.createElement('div'); d.className='slide'; d.style.backgroundImage=`url(${s.image})`;
+        slidesEl.appendChild(d);
+      });
+      updateSlidePosition();
+      document.getElementById('slideTitle').innerText = slidesData[slideIndex].title;
+    }
+    function updateSlidePosition(){
+      slidesEl.style.transform = `translateX(-${slideIndex*100}%)`;
+      document.getElementById('slideTitle').innerText = slidesData[slideIndex].title;
+    }
+    document.getElementById('nextSlide').addEventListener('click',()=>{ slideIndex = (slideIndex+1)%slidesData.length; updateSlidePosition(); });
+    document.getElementById('prevSlide').addEventListener('click',()=>{ slideIndex = (slideIndex-1+slidesData.length)%slidesData.length; updateSlidePosition(); });
+    setInterval(()=>{ slideIndex=(slideIndex+1)%slidesData.length; updateSlidePosition(); }, 5000);
+
+    /* === প্রোডাক্ট লোড করা (SheetDB থেকে) === */
+    async function loadProducts(){
+      // ডেমো হিসেবে যদি SheetDB না থাকে তবে লোকাল স্যাম্পল দেখাবে
+      const data = await apiGet(SHEETDB_PRODUCTS);
+      if(data && data.length){
+        // SheetDB সাধারণত row এক্সেসে array দেবে
+        products = data.map(r=>({
+          id: r.id || r._id || Math.random().toString(36).slice(2,9),
+          title: r.title || 'প্রোডাক্ট',
+          price: parseFloat(r.price) || 0,
+          image: r.image || 'https://picsum.photos/seed/'+Math.random()+'/400/300'
+        }));
+      }else{
+        // লোকাল স্যাম্পল
+        products = [
+          {id:'p1', title:'ব্রেকফাস্ট চাল ১ কেজি', price:90, image:'https://picsum.photos/id/1041/400/300'},
+          {id:'p2', title:'তাজা ডালের প্যাকেট', price:140, image:'https://picsum.photos/id/1050/400/300'},
+          {id:'p3', title:'দুগ্ধজাত দ্রব্য', price:85, image:'https://picsum.photos/id/1062/400/300'},
+          {id:'p4', title:'তরকারি মিশ্র', price:60, image:'https://picsum.photos/id/1074/400/300'}
+        ];
+      }
+      renderProducts();
+    }
+
+    function renderProducts(){
+      const grid = document.getElementById('productGrid'); grid.innerHTML='';
+      products.forEach(p=>{
+        const card = document.createElement('div'); card.className='card';
+        card.innerHTML = `
+          <img src="${p.image}" alt="${p.title}">
+          <h4>${p.title}</h4>
+          <div class="price">৳ ${p.price.toFixed(2)}</div>
+          <div class="actions">
+            <button class="btn" data-add="${p.id}">কার্টে যোগ করুন</button>
+            <button class="btn secondary" data-like="${p.id}">পছন্দ</button>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+      // ইভেন্ট বাইন্ড
+      grid.querySelectorAll('[data-add]').forEach(btn=>btn.addEventListener('click', ()=>{
+        addToCart(btn.getAttribute('data-add'));
+      }));
+      grid.querySelectorAll('[data-like]').forEach(btn=>btn.addEventListener('click', ()=>{
+        likeProduct(btn.getAttribute('data-like'));
+      }));
+    }
+
+    /* === কার্ট ম্যানেজমেন্ট === */
+    function addToCart(productId){
+      const item = cart.find(c=>c.id===productId);
+      if(item) item.qty += 1; else { const p = products.find(x=>x.id===productId); cart.push({id:p.id,title:p.title,price:p.price,image:p.image,qty:1}); }
+      syncCart();
+      renderCart();
+    }
+    function likeProduct(productId){
+      // পছন্দ = লোকাল স্টোরেজ এ সংরক্ষণ
+      const likes = JSON.parse(localStorage.getItem('dalchal_likes')||'[]');
+      if(likes.includes(productId)){
+        const idx = likes.indexOf(productId); likes.splice(idx,1);
+        alert('পছন্দ বাতিল করা হলো');
+      } else { likes.push(productId); alert('পছন্দে যোগ করা হলো'); }
+      localStorage.setItem('dalchal_likes', JSON.stringify(likes));
+    }
+    function removeFromCart(productId){ cart = cart.filter(i=>i.id!==productId); syncCart(); renderCart(); }
+    function changeQty(productId, delta){ const it = cart.find(i=>i.id===productId); if(!it) return; it.qty = Math.max(1,it.qty+delta); syncCart(); renderCart(); }
+    function syncCart(){ localStorage.setItem('dalchal_cart', JSON.stringify(cart)); document.getElementById('cartCount').innerText = cart.reduce((s,i)=>s+i.qty,0); }
+
+    function renderCart(){
+      const el = document.getElementById('cartItems'); el.innerHTML='';
+      if(cart.length===0) el.innerHTML = '<div style="color:var(--muted)">আপনার কার্ট খালি।</div>';
+      cart.forEach(i=>{
+        const div = document.createElement('div'); div.className='cart-item';
+        div.innerHTML = `
+          <img src="${i.image}" alt="${i.title}">
+          <div style="flex:1">
+            <div style="font-size:14px">${i.title}</div>
+            <div style="font-size:13px;color:var(--muted)">৳ ${i.price.toFixed(2)} × ${i.qty}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <button class="btn" data-plus="${i.id}">+</button>
+            <button class="btn secondary" data-minus="${i.id}">-</button>
+            <button class="btn" style="margin-top:6px;background:#e74c3c" data-remove="${i.id}">মুছুন</button>
+          </div>
+        `;
+        el.appendChild(div);
+      });
+      // বাইন্ড
+      el.querySelectorAll('[data-plus]').forEach(b=>b.addEventListener('click',()=>changeQty(b.getAttribute('data-plus'),1)));
+      el.querySelectorAll('[data-minus]').forEach(b=>b.addEventListener('click',()=>changeQty(b.getAttribute('data-minus'),-1)));
+      el.querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',()=>removeFromCart(b.getAttribute('data-remove'))));
+
+      // মোট
+      const total = cart.reduce((s,i)=>s + i.price * i.qty, 0);
+      document.getElementById('cartTotal').innerText = total.toFixed(2);
+      syncCart();
+    }
+
+    /* === অ-auth (লোকাল ডেমো + SheetDB) === */
+    function openAuthModal(){ document.getElementById('authModal').classList.add('open'); }
+    function closeAuthModal(){ document.getElementById('authModal').classList.remove('open'); }
+    document.getElementById('btnOpenLogin').addEventListener('click', ()=>{ openAuthModal(); showLogin(); });
+    document.getElementById('closeAuth').addEventListener('click', closeAuthModal);
+    document.getElementById('openSignup').addEventListener('click', showSignup);
+    document.getElementById('openLogin').addEventListener('click', showLogin);
+
+    function showLogin(){ document.getElementById('authTitle').innerText='লগইন'; document.getElementById('loginForm').style.display='block'; document.getElementById('signupForm').style.display='none'; }
+    function showSignup(){ document.getElementById('authTitle').innerText='সাইনআপ'; document.getElementById('loginForm').style.display='none'; document.getElementById('signupForm').style.display='block'; }
+
+    document.getElementById('doSignup').addEventListener('click', async ()=>{
+      const name = document.getElementById('signupName').value.trim();
+      const email = document.getElementById('signupEmail').value.trim();
+      const password = document.getElementById('signupPassword').value.trim();
+      if(!name||!email||!password){ alert('সব তথ্য পূরণ করুন'); return; }
+      // লোকাল সেভ এবং SheetDB POST (ইচ্ছাকৃতভাবে সিম্পল)
+      const user = {name,email,password};
+      // SheetDB-এ POST করার জন্য নিচের লাইন আনকমেন্ট করে API ব্যবহার করতে পারেন
+      // await apiPost(SHEETDB_USERS, {data: user});
+      localStorage.setItem('dalchal_user', JSON.stringify({name,email}));
+      currentUser = {name,email}; updateUserUI(); closeAuthModal(); alert('রেজিস্ট্রেশন সফল (ডেমো)');
+    });
+
+    document.getElementById('doLogin').addEventListener('click', async ()=>{
+      const email = document.getElementById('loginEmail').value.trim();
+      const password = document.getElementById('loginPassword').value.trim();
+      if(!email||!password){ alert('ইমেইল ও পাসওয়ার্ড দিন'); return; }
+      // বাস্তবে পাসওয়ার্ড যাচাই সার্ভার-সাইডে করবেন। এখানে লোকালি সিমুলেট করা হয়েছে।
+      // SheetDB থেকে ইউজার লুকআপ করে যাচাই করতেও পারেন:
+      // const resp = await apiGet(SHEETDB_USERS + `?email=${encodeURIComponent(email)}`);
+      // if(resp && resp.length && resp[0].password === password) { ... }
+      localStorage.setItem('dalchal_user', JSON.stringify({name: email.split('@')[0], email}));
+      currentUser = {name: email.split('@')[0], email}; updateUserUI(); closeAuthModal(); alert('লগইন সফল (ডেমো)');
+    });
+
+    function updateUserUI(){
+      const g = document.getElementById('userGreet');
+      if(currentUser){ g.innerText = `স্বাগতম, ${currentUser.name}`; document.getElementById('btnOpenLogin').innerText='প্রোফাইল / লগ আউট'; document.getElementById('btnOpenLogin').onclick = ()=>{ if(confirm('লগ আউট করবেন?')){ localStorage.removeItem('dalchal_user'); currentUser=null; updateUserUI(); } } }
+      else { g.innerText=''; document.getElementById('btnOpenLogin').innerText='লগইন / সাইনআপ'; document.getElementById('btnOpenLogin').onclick = ()=>openAuthModal(); }
+    }
+
+    /* === চেকআউট ও অর্ডার সাবমিশন === */
+    document.getElementById('btnToggleCart').addEventListener('click', ()=>{ const p = document.getElementById('cartPanel'); p.style.display = p.style.display==='none'?'block':'none'; renderCart(); });
+    document.getElementById('btnCheckout').addEventListener('click', async ()=>{
+      if(!currentUser){ alert('অনুগ্রহ করে চেকআউটের আগে লগইন করুন'); openAuthModal(); return; }
+      if(cart.length===0){ alert('আপনার কার্ট খালি'); return; }
+      const order = {
+        user_email: currentUser.email,
+        items_json: JSON.stringify(cart.map(i=>({id:i.id,title:i.title,qty:i.qty,price:i.price}))),
+        total: cart.reduce((s,i)=>s+i.price*i.qty,0).toFixed(2),
+        created_at: new Date().toISOString()
+      };
+      // SheetDB-এ POST করার জন্য উপরের URL ব্যবহার করুন
+      const resp = await apiPost(SHEETDB_ORDERS, {data: order});
+      if(resp){
+        alert('আপনার অর্ডার কনফার্ম হয়েছে');
+        cart = []; syncCart(); renderCart();
+      } else {
+        alert('অর্ডার পাঠাতে সমস্যা হয়েছে, পরে চেষ্টা করুন');
+      }
+    });
+
+    // ইনিশিয়ালাইজ
+    renderSlides(); loadProducts(); syncCart(); renderCart(); updateUserUI();
+  </script></body>
+</html>
